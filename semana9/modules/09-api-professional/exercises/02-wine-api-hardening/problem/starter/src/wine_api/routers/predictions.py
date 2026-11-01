@@ -24,7 +24,9 @@ def create_prediction(
     # y dos inválidos). Investiga `Annotated[PredictionRequest, Body(...)]` con
     # `openapi_examples=`; usa VALID_FEATURES_EXAMPLE como base.
     output = predictor.predict(payload.features)
+
     # TODO S9.1e: este dict expone `raw_score` y la confianza sin redondear.
     # Declara `-> PredictionResponse` y construye el modelo; para pasar de la
     # dataclass ModelOutput a Prediction investiga `from_attributes=True`.
+
     return {"prediction": asdict(output), "request_id": request_id}
