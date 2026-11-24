@@ -74,7 +74,7 @@ class Prediction(BaseModel):
     # `quality_band` (usa QualityBand, no `str`), `confidence` (entre 0 y 1),
     # `model_version` y `preprocessing_version`. Lo que no declares aquí no
     # saldrá en la respuesta: así se filtra `raw_score`.
-
+    model_config=ConfigDict(from_attributes=True)
     quality_band:QualityBand
     confidence:float=Field(ge=0, le=1)
     model_version:str=Field(min_length=1)
