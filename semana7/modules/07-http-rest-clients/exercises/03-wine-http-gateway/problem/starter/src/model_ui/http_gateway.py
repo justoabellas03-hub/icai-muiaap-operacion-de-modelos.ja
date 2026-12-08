@@ -7,10 +7,10 @@ from threading import local
 from typing import Any
 
 import requests
-from pydantic import ValidationError  # noqa: F401 - pista para el TODO S7.4
+from pydantic import ValidationError
 
 from model_ui.contracts import PredictionPayload
-from model_ui.errors import (  # noqa: F401 - pistas para el TODO S7.2
+from model_ui.errors import (
     ArtifactUnavailableError,
     BackendInferenceError,
     InferenceTimeoutError,
@@ -52,63 +52,83 @@ class HttpInferenceGateway:
     def predict(self, values: Mapping[str, object]) -> PredictionPayload:
         """Envia la muestra por HTTP y devuelve el contrato interno de S6."""
 
-        # TODO S7.1: envia POST a self._prediction_url con json={"features": ...},
-        # Accept application/json y self._timeout. Compruebalo con el test de llamada.
-        url=self._prediction_url
-        http=self._session
+        # Cada llamada empieza sin ID: si falla antes de recibir respuesta, no
+        # debe quedar el ID de la petición anterior como pista de diagnóstico.
+        self.last_request_id = None
 
-        body={"features":values}
-
+        # S7.1: POST con el contrato acordado, Accept JSON y timeout explícito.
+        # S7.2: los fallos de transporte se traducen a errores de dominio sin
+        # copiar el texto de la excepción (puede incluir host, puerto o URL).
+        # Timeout va primero: ConnectTimeout es a la vez Timeout y ConnectionError.
         try:
-            response=http.post(url, json=body, headers={"Accept":"application/json"}, timeout=self._timeout)
+            response = self._session.post(
+                self._prediction_url,
+                json={"features": dict(values)},
+                headers={"Accept": "application/json"},
+                timeout=self._timeout,
+            )
         except requests.Timeout as error:
-            raise InferenceTimeoutError("La API tardó demasiado tiempo en responder") from error
+            raise InferenceTimeoutError(
+                "La API de predicción no respondió a tiempo."
+            ) from error
         except requests.ConnectionError as error:
-            raise ArtifactUnavailableError("El se pudo conectar con la API") from error
+            raise ArtifactUnavailableError(
+                "No se pudo conectar con la API de predicción."
+            ) from error
         except requests.RequestException as error:
-            raise BackendInferenceError("Fallo inesperado por llamar a la API") from error
+            raise BackendInferenceError(
+                "La llamada a la API de predicción falló."
+            ) from error
 
+        # S7.3: el ID remoto de la cabecera se guarda antes de mirar el status,
+        # para poder diagnosticar también las respuestas de error.
+        self.last_request_id = self._header_request_id(response)
+
+        # Los status de error se traducen sin leer el cuerpo: puede no ser JSON
+        # y nunca debe llegar al usuario.
         status = response.status_code
-        self._set_request_id(response.headers.get("X-Request-Id"))
-
         if status == 422:
-            raise InputContractError("La API rechazó la muestra: no cumple el contrato de entrada.")
+            raise InputContractError(
+                "La API rechazó la muestra: no cumple el contrato de entrada."
+            )
         if status == 503:
             raise ArtifactUnavailableError(
-                "El servicio no está disponible temporalmente"
+                "El modelo de la API no está disponible en este momento."
             )
         if not 200 <= status < 300:
+            raise BackendInferenceError(f"La API respondió con HTTP {status}.")
+
+        body = self._read_object(response)
+        self.last_request_id = self._request_id(response, body)
+
+        # S7.4: un dict sin validar no cumple el contrato de salida.
+        try:
+            return PredictionPayload.model_validate(body["prediction"])
+        except (KeyError, ValidationError) as error:
             raise BackendInferenceError(
-                f"La API respondió con HTTP {status}."
-            )
-        response.
-        
-
-        # TODO S7.2: traduce Timeout, ConnectionError y RequestException a los
-        # errores de dominio que ya entiende PredictionController.
-
-        # TODO S7.3: lee un objeto JSON, conserva request_id y diferencia 422/503
-        # del resto de errores HTTP.
-        # TODO S7.4: valida body["prediction"] como PredictionPayload; un dict sin
-        # validar no satisface el contrato de salida.
-        predict_validado=PredictionPayload(**response.json())
-
-        raise NotImplementedError("Completa los TODO S7.1-S7.4")
+                "La API devolvió una predicción con un formato incompatible."
+            ) from error
 
     @staticmethod
     def _read_object(response: Any) -> dict[str, Any]:
         """Lee una respuesta JSON que debe representar un objeto."""
 
-        # TODO S7.3: usa response.json(), traduce ValueError y rechaza listas u
-        # otros valores que no sean un objeto JSON.
-        raise NotImplementedError("Completa el lector JSON del TODO S7.3")
+        try:
+            body = response.json()
+        except ValueError as error:
+            raise BackendInferenceError("La API no devolvió un JSON válido.") from error
+        if not isinstance(body, dict):
+            raise BackendInferenceError("La API no devolvió un objeto JSON.")
+        return body
 
     @staticmethod
     def _request_id(response: Any, body: dict[str, Any]) -> str | None:
         """Obtiene request_id del cuerpo y usa la cabecera como alternativa."""
 
-        # TODO S7.3: prioriza body["request_id"] y usa X-Request-Id como fallback.
-        raise NotImplementedError("Completa la trazabilidad del TODO S7.3")
+        request_id = body.get("request_id")
+        if isinstance(request_id, str) and request_id:
+            return request_id
+        return HttpInferenceGateway._header_request_id(response)
 
     @staticmethod
     def _header_request_id(response: Any) -> str | None:

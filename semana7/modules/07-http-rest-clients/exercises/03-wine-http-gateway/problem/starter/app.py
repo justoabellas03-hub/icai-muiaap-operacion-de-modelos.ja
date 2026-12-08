@@ -15,7 +15,7 @@ from model_ui.gateway import (
     PackagedBundleGateway,
     UnavailableGateway,
 )
-from model_ui.http_gateway import HttpInferenceGateway  # noqa: F401 - pista S7.5
+from model_ui.http_gateway import HttpInferenceGateway
 from model_ui.session import (
     LAST_STATE_KEY,
     LAST_VALUES_KEY,
@@ -45,16 +45,28 @@ def build_gateway(
     bundle_value: str | None,
     api_url: str | None = None,
 ) -> InferenceGateway:
-    """Selecciona el bundle configurado o conserva el gateway demo de S5."""
+    """Selecciona la API HTTP, el bundle configurado o el gateway demo de S5."""
 
-    # TODO S7.5: si api_url contiene una URL, prioriza
-    # HttpInferenceGateway(api_url) sobre los gateways locales de S6.
+    # S7.5: una URL de API tiene prioridad sobre los gateways locales de S6.
+    # Una cadena en blanco cuenta como "sin configurar".
+    if api_url and api_url.strip():
+        return HttpInferenceGateway(api_url.strip())
     if not bundle_value:
         return DemoGateway()
     try:
         return PackagedBundleGateway.from_bundle_path(Path(bundle_value))
     except Exception as error:  # noqa: BLE001 - se convierte en estado visible
         return UnavailableGateway(str(error))
+
+
+def describe_mode(bundle_value: str | None, api_url: str | None) -> str:
+    """Texto visible con el modo de inferencia elegido por configuración."""
+
+    if api_url and api_url.strip():
+        return f"Modo de inferencia: API HTTP en {api_url.strip()}"
+    if bundle_value:
+        return "Modo de inferencia: bundle local de S4"
+    return "Modo de inferencia: demo local (sin MODEL_API_URL)"
 
 
 def collect_values(st: Any) -> tuple[bool, dict[str, float]]:
@@ -157,6 +169,7 @@ def main() -> None:
     bundle_value = os.getenv("MODEL_UI_BUNDLE")
     api_url = os.getenv("MODEL_API_URL")
     gateway = get_cached_gateway(st, bundle_value, api_url)
+    st.caption(describe_mode(bundle_value, api_url))
     telemetry = st.session_state[TELEMETRY_KEY]
     controller = PredictionController(gateway, telemetry=telemetry)
 
