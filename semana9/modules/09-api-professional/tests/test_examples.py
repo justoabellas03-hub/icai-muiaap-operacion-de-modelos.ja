@@ -69,6 +69,14 @@ def test_unexpected_error_hides_secrets(errors_client: TestClient) -> None:
     assert "TU_SECRETO" not in response.text
 
 
+def test_zero_income_is_rejected(errors_client: TestClient) -> None:
+    # M4.3: `income` debe ser > 0, así que 0 queda fuera del contrato.
+    response = errors_client.post("/v1/scores", json={"age": 30, "income": 0})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["fields"][0]["field"] == "income"
+
+
 def test_dependency_override_simulates_unavailable_model(
     errors_client: TestClient,
 ) -> None:
@@ -91,4 +99,4 @@ def test_openapi_documents_errors_and_examples() -> None:
     error_ref = operation["responses"]["422"]["content"]["application/json"]
     assert error_ref["schema"]["$ref"].endswith("ErrorResponse")
     examples = operation["requestBody"]["content"]["application/json"]["examples"]
-    assert set(examples) == {"valid", "minor"}
+    assert set(examples) == {"valid", "minor", "no_income"}

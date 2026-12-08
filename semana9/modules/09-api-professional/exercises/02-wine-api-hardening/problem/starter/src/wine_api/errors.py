@@ -65,73 +65,65 @@ def field_path(loc: Sequence[Any]) -> str:
 async def handle_validation_error(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    errors=exc.errors()
-    if any(e["type"]=="json_invalid" for e in errors):
-        return JSONResponse(
-        status_code=400,
-        content=error_body(ErrorCode.INVALID_JSON, "Request body is not valid JSON"),
+    """S9.2a: 400 si el cuerpo no es JSON; 422 con los campos que fallan."""
+
+    errors = exc.errors()
+    if any(error["type"] == "json_invalid" for error in errors):
+        return error_response(
+            request, 400, ErrorCode.INVALID_JSON, "Request body is not valid JSON"
         )
 
+    # Solo `loc` y `msg`: nunca se copia `input`, que puede contener datos
+    # del usuario.
     fields = [
-        FieldError("field": field_path(e["loc"], != "body"),
-        "message": e["msg"])
-        for e in errors
+        FieldError(field=field_path(error["loc"]), message=error["msg"])
+        for error in errors
     ]
-
-    return JSONResponse(
-        status_code=422,
-        content=error_body(ErrorCode.VALIDATION_ERROR, "Features in request are not valid", fields),
-    ) 
-    # TODO S9.2a: FastAPI responde 422 con {"detail": [...]}, que no es nuestro
-    # contrato. Recorre `exc.errors()`: cada error trae `type`, `loc` y `msg`.
-    # - Si algún `type` es "json_invalid", el cuerpo no es JSON: 400 con
-    #   `ErrorCode.INVALID_JSON` y sin `fields`.
-    # - Si no, 422 con `ErrorCode.VALIDATION_ERROR` y una lista de FieldError
-    #   (usa `field_path`). Nunca copies `input`: puede contener datos del
-    #   usuario. Comprobación: tests/test_s9_2_errors.py
-
+    return error_response(
+        request,
+        422,
+        ErrorCode.VALIDATION_ERROR,
+        "Request body does not match the contract",
+        fields,
+    )
 
 
 async def handle_api_error(request: Request, exc: WineApiError) -> JSONResponse:
-    # TODO S9.2b: traduce cualquier WineApiError usando los atributos de clase
-    # `status_code`, `code` y `message`. Una línea con `error_response`.
-    return error_response(request=request, status_code=exc.status_code, code=exc.code, message=exc.message)
+    """S9.2b: cada error de dominio sabe su status, su código y su mensaje."""
 
+    return error_response(request, exc.status_code, exc.code, exc.message)
 
 
 async def handle_http_exception(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    
-    # TODO S9.2c: 404 y 405 los genera Starlette, no tus rutas. Busca el código
-    # en HTTP_ERROR_CODES (ErrorCode.HTTP_ERROR si no está) y responde con el
-    # mismo sobre. ¿Por qué se registra la clase de Starlette y no la de FastAPI?
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=error_body(ErrorCode.HTTP_ERROR, "The HTTP route wasn't found or doesn't exist " ),
+    """S9.2c: 404 y 405 con el mismo sobre que el resto de errores.
+
+    Se registra la clase de Starlette porque los 404 y 405 los lanza el router
+    de Starlette, no nuestras rutas. La `HTTPException` de FastAPI hereda de
+    ella, así que este manejador cubre las dos.
+    """
+
+    code, message = HTTP_ERROR_CODES.get(
+        exc.status_code, (ErrorCode.HTTP_ERROR, "HTTP error")
+    )
+    return error_response(request, exc.status_code, code, message)
 
 
 async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-    request_id=getattr(request.state, "request_id", None)
+    """S9.2d: último recurso. El detalle va al log, nunca a la respuesta."""
+
+    request_id = current_request_id(request)
     logger.exception("Unhandled error (request_id=%s)", request_id)
     return error_response(
-        request=request,
-        status_code=500,
-        code=ErrorCode.INTERNAL_ERROR,
-        message="Internal server error"
+        request, 500, ErrorCode.INTERNAL_ERROR, "Unexpected server error"
     )
-    # TODO S9.2d: último recurso. Registra el detalle con `logger.exception`
-    # (incluye el request_id) y devuelve 500 `internal_error` con un mensaje
-    # genérico. El texto de `exc` nunca sale en la respuesta.
-    raise NotImplementedError("TODO S9.2d")
 
 
 def install_error_handlers(app: FastAPI) -> None:
-    # TODO S9.2e: registra los cuatro manejadores con `app.add_exception_handler`
-    # cuando estén implementados. Hasta entonces la API usa los errores por
-    # defecto de FastAPI ({"detail": ...}), que es justo lo que queremos cambiar.
+    """S9.2e: registra los cuatro manejadores en la aplicación."""
+
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.add_exception_handler(WineApiError, handle_api_error)
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(Exception, handle_unexpected_error)
-    return None

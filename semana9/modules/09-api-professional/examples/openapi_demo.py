@@ -61,6 +61,11 @@ def create_score(
                     "summary": "Menor de edad: 422",
                     "value": {"age": 16, "income": 1},
                 },
+                # M3.3: tercer ejemplo, sin el campo obligatorio `income`.
+                "no_income": {
+                    "summary": "Sin ingresos: 422",
+                    "value": {"age": 42},
+                },
             }
         ),
     ],
